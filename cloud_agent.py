@@ -1,7 +1,9 @@
 import os
 import urllib.request
 import json
+import uuid
 from dotenv import load_dotenv
+from fpdf import FPDF
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_core.tools import tool
 from langchain.agents import create_agent
@@ -39,10 +41,66 @@ def save_report_to_file(filename: str, content: str) -> str:
     print(f"[TOOL RESULT]    -> Saved successfully!")
     return f"Report saved to {filename}"
 
+def _build_pdf_file(report_text: str, pdf_filename: str = "equipment_loan_plan.pdf") -> str:
+    """Creates a clean PDF file from the report text."""
+    pdf = FPDF()
+    pdf.add_page()
+    pdf.set_auto_page_break(auto=True, margin=15)
+
+    pdf.set_font("Helvetica", "B", 16)
+    pdf.cell(0, 10, "Autonomous Equipment Loan AI Report", new_x="LMARGIN", new_y="NEXT")
+    pdf.ln(4)
+
+    clean_text = (
+        report_text.replace("₹", "INR ")
+        .replace("**", "")
+        .replace("### ", "")
+        .replace("## ", "")
+    )
+    clean_text = clean_text.encode("latin-1", "replace").decode("latin-1")
+
+    pdf.set_font("Helvetica", size=11)
+    for line in clean_text.splitlines():
+        if line.strip() == "":
+            pdf.ln(3)
+        else:
+            pdf.multi_cell(0, 6, line)
+
+    pdf.output(pdf_filename)
+    return pdf_filename
+
+def _send_telegram_document(token: str, chat_id: str, file_path: str, caption: str) -> dict:
+    """Uploads a PDF file to Telegram using Bot API sendDocument (multipart/form-data)."""
+    url = "https://api." + f"telegram.org/bot{token}/sendDocument"
+    boundary = f"----WebKitFormBoundary{uuid.uuid4().hex}"
+
+    with open(file_path, "rb") as f:
+        file_bytes = f.read()
+
+    filename = os.path.basename(file_path)
+    body = (
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="chat_id"\r\n\r\n{chat_id}\r\n'
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="caption"\r\n\r\n{caption}\r\n'
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="document"; filename="{filename}"\r\n'
+        f"Content-Type: application/pdf\r\n\r\n"
+    ).encode("utf-8") + file_bytes + f"\r\n--{boundary}--\r\n".encode("utf-8")
+
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
 @tool
-def send_telegram_message(message_text: str) -> str:
-    """Send the final equipment loan summary report directly to Telegram via Bot API."""
-    print("\n[AGENT ACTION 4] -> Sending summary report to your Telegram bot...")
+def send_telegram_report(message_text: str) -> str:
+    """Send both a text message and a downloadable PDF report directly to Telegram via Bot API."""
+    print("\n[AGENT ACTION 4] -> Sending text summary and PDF report to your Telegram bot...")
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
 
@@ -50,29 +108,40 @@ def send_telegram_message(message_text: str) -> str:
         print("[TOOL WARNING]   -> Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID.")
         return "Skipped Telegram notification: credentials missing."
 
-    url = "https://api." + f"telegram.org/bot{token}/sendMessage"
-    payload = json.dumps({"chat_id": chat_id, "text": message_text}).encode("utf-8")
-    req = urllib.request.Request(
-        url,
-        data=payload,
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            if data.get("ok"):
-                print("[TOOL RESULT]    -> Telegram notification sent successfully!")
-                return "Telegram notification sent successfully!"
-            return f"Telegram API error: {data}"
+        # 1. Send text summary
+        msg_url = "https://api." + f"telegram.org/bot{token}/sendMessage"
+        payload = json.dumps({"chat_id": chat_id, "text": message_text}).encode("utf-8")
+        msg_req = urllib.request.Request(
+            msg_url,
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(msg_req, timeout=15) as resp:
+            msg_res = json.loads(resp.read().decode("utf-8"))
+
+        # 2. Generate and send PDF attachment
+        pdf_path = _build_pdf_file(message_text, "equipment_loan_plan.pdf")
+        doc_res = _send_telegram_document(
+            token=token,
+            chat_id=chat_id,
+            file_path=pdf_path,
+            caption="📑 Equipment Loan Executive Report (PDF)",
+        )
+
+        if msg_res.get("ok") and doc_res.get("ok"):
+            print("[TOOL RESULT]    -> Telegram text AND PDF sent successfully!")
+            return "Telegram text message and PDF report sent successfully!"
+        return f"Partial Telegram response: msg={msg_res.get('ok')}, pdf={doc_res.get('ok')}"
     except Exception as e:
         print(f"[TOOL ERROR]     -> {e}")
-        return f"Failed to send Telegram message: {e}"
+        return f"Failed to send Telegram report: {e}"
 
 llm = ChatGoogleGenerativeAI(model="gemini-3.5-flash-lite")
 agent = create_agent(
     llm,
-    tools=[convert_usd_to_inr, calculate_emi, save_report_to_file, send_telegram_message]
+    tools=[convert_usd_to_inr, calculate_emi, save_report_to_file, send_telegram_report]
 )
 
 prompt = (
@@ -80,7 +149,7 @@ prompt = (
     "1) Convert $20,000 USD into INR using live exchange rates, "
     "2) Calculate the monthly EMI for that exact INR amount on a 36-month loan at 9.2% annual interest, "
     "3) Save a neat summary report to a file named 'equipment_loan_plan.txt', and "
-    "4) Send that exact neat summary report to Telegram using `send_telegram_message`. "
+    "4) Send that exact neat summary report (both text and PDF) to Telegram using `send_telegram_report`. "
     "Then tell me when you are done."
 )
 
