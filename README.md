@@ -1,6 +1,6 @@
 # 🤖 Autonomous Equipment Loan AI Agent
 
-[![Streamlit App](https://streamlit.io)](https://streamlit.app)
+[![Streamlit App](https://shields.io)](https://streamlit.app)
 [![GitHub Actions CI](https://github.com)](https://github.com)
 ![Python 3.13](https://shields.io)
 ![LangChain](https://shields.io)
@@ -14,7 +14,7 @@ An end-to-end **Autonomous Financial Planning AI Agent** powered by **Google Gem
 ## ✨ Key Features
 
 * **Deterministic Financial Math:** Enforces tool-based calculations for currency conversion, down payments, monthly EMI, total interest, and early prepayment savings—preventing LLM arithmetic hallucinations.
-* **Live Exchange Rates:** Fetches real-time foreign exchange rates (`USD`, `EUR`, `GBP`, `JPY`, etc. to `INR`) via the Frankfurter API (`frankfurter.dev`).
+* **Live Exchange Rates:** Fetches real-time foreign exchange rates (`USD`, `EUR`, `GBP`, `JPY`, etc. to `INR`) via the [Frankfurter API](https://frankfurter.dev) (`api.frankfurter.dev`).
 * **Interactive Web GUI (`app.py`):** Configure equipment currency, cost, down payment %, loan tenure, interest rate, extra monthly prepayments, and custom instructions with expandable tool-execution logs.
 * **Multi-Format Exports:** Generate and download executive financial summaries as formatted `.txt` and `.pdf` reports (`fpdf2`).
 * **24/7 Autonomous Cloud Runs (`cloud_agent.py`):** Scheduled GitHub Actions workflows run the agent daily without manual intervention and push executive summaries directly to **Telegram**.
