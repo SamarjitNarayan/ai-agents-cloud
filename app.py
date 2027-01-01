@@ -94,7 +94,7 @@ def simulate_tenure(principal: float, annual_rate: float, months: int, extra_pay
     balance = principal
     actual_months = 0
     total_paid = 0.0
-    while balance > 0 and actual_months < months * 2:
+    while balance > 0.01 and actual_months < months * 2:
         actual_months += 1
         interest = balance * r
         payment = emi + extra_payment
