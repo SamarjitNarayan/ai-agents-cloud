@@ -1,4 +1,4 @@
-﻿name: AI Agent CI & Daily Cloud Run
+name: AI Agent CI & Daily Cloud Run
 
 on:
   # 1. CI: Run syntax & import checks every time you push to main
@@ -9,6 +9,9 @@ on:
     - cron: '30 2 * * *'
   # 3. Manual Trigger: Lets you click "Run workflow" anytime inside GitHub's Actions tab
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   verify-and-run-agent:
@@ -35,6 +38,8 @@ jobs:
       - name: 5. Run Autonomous AI Agent in the Cloud
         env:
           GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
           python cloud_agent.py
 
@@ -44,3 +49,6 @@ jobs:
         with:
           name: equipment-loan-report
           path: equipment_loan_plan.txt
+
+      - name: 7. Keep GitHub Actions Cron Alive (Prevent 60-Day Pause)
+        uses: gautamkrishnar/keepalive-workflow@v2
