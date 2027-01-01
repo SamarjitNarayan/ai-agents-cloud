@@ -255,7 +255,7 @@ if st.button("🚀 Run AI Agent", type="primary", use_container_width=True):
         if getattr(msg, "type", "") == "tool":
             tool_logs.append((msg.name, msg.content))
             if msg.name == "convert_currency_to_inr":
-                m = re.search(r"Converted Amount:\s*₹(\d+,\d+\.\d+|\d+\.\d+)", msg.content)
+                m = re.search(r"Converted Amount:\s*₹([0-9,]+\.\d+)", msg.content)
                 if m:
                     financed_inr = float(m.group(1).replace(",", ""))
 
