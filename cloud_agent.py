@@ -1,4 +1,4 @@
-﻿import os
+import os
 import urllib.request
 import json
 from dotenv import load_dotenv
@@ -39,17 +39,48 @@ def save_report_to_file(filename: str, content: str) -> str:
     print(f"[TOOL RESULT]    -> Saved successfully!")
     return f"Report saved to {filename}"
 
+@tool
+def send_telegram_message(message_text: str) -> str:
+    """Send the final equipment loan summary report directly to Telegram via Bot API."""
+    print("\n[AGENT ACTION 4] -> Sending summary report to your Telegram bot...")
+    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+
+    if not token or not chat_id:
+        print("[TOOL WARNING]   -> Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID.")
+        return "Skipped Telegram notification: credentials missing."
+
+    url = "https://api." + f"telegram.org/bot{token}/sendMessage"
+    payload = json.dumps({"chat_id": chat_id, "text": message_text}).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            if data.get("ok"):
+                print("[TOOL RESULT]    -> Telegram notification sent successfully!")
+                return "Telegram notification sent successfully!"
+            return f"Telegram API error: {data}"
+    except Exception as e:
+        print(f"[TOOL ERROR]     -> {e}")
+        return f"Failed to send Telegram message: {e}"
+
 llm = ChatGoogleGenerativeAI(model="gemini-3.5-flash-lite")
 agent = create_agent(
     llm,
-    tools=[convert_usd_to_inr, calculate_emi, save_report_to_file]
+    tools=[convert_usd_to_inr, calculate_emi, save_report_to_file, send_telegram_message]
 )
 
 prompt = (
     "I want to buy equipment costing $20,000 USD. "
     "1) Convert $20,000 USD into INR using live exchange rates, "
-    "2) Calculate the monthly EMI for that exact INR amount on a 36-month loan at 9.2% annual interest, and "
-    "3) Save a neat summary report to a file named 'equipment_loan_plan.txt'. "
+    "2) Calculate the monthly EMI for that exact INR amount on a 36-month loan at 9.2% annual interest, "
+    "3) Save a neat summary report to a file named 'equipment_loan_plan.txt', and "
+    "4) Send that exact neat summary report to Telegram using `send_telegram_message`. "
     "Then tell me when you are done."
 )
 
