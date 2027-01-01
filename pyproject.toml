@@ -5,6 +5,7 @@ description = "Add your description here"
 requires-python = ">=3.13"
 dependencies = [
     "fpdf2>=2.9.0",
+    "pypdf>=5.0.0",
     "langchain>=1.7.1",
     "langchain-chroma>=1.2.0",
     "langchain-google-genai>=4.6.1",
