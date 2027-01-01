@@ -1,13 +1,15 @@
 # 🤖 Autonomous Equipment Loan AI Agent
 
-[![Streamlit App](https://shields.io)](https://streamlit.app)
-[![GitHub Actions CI](https://github.com)](https://github.com)
-![Python 3.13](https://shields.io)
-![LangChain](https://shields.io)
+[![Streamlit App](https://img.shields.io/badge/Streamlit-Live_App-FF4B4B?logo=streamlit&logoColor=white)](https://ai-agents-cloud-equipment-loan-agent.streamlit.app/)
+[![GitHub Actions CI](https://github.com/SamarjitNarayan/ai-agents-cloud/actions/workflows/agent_ci.yml/badge.svg)](https://github.com/SamarjitNarayan/ai-agents-cloud/actions)
+![Python 3.13](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)
+![LangChain](https://img.shields.io/badge/LangChain-Agent-1C3C3C?logo=langchain&logoColor=white)
 
 An end-to-end **Autonomous Financial Planning AI Agent** powered by **Google Gemini (`gemini-3.5-flash-lite`)** and **LangChain**. It combines real-time currency conversion, deterministic EMI & prepayment math, an interactive **Streamlit** web dashboard, and 24/7 scheduled **GitHub Actions** automation with **Telegram** mobile alerts.
 
-🌐 **Live Interactive Web App:** [https://streamlit.app](https://streamlit.app)
+🌐 **Live Interactive Web App:** [https://ai-agents-cloud-equipment-loan-agent.streamlit.app/](https://ai-agents-cloud-equipment-loan-agent.streamlit.app/)
+
+![Dashboard Preview](dashboard-preview.png)
 
 ---
 
