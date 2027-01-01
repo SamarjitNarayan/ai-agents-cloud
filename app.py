@@ -247,7 +247,7 @@ if st.button("🚀 Run AI Agent", type="primary", use_container_width=True):
     agent = create_agent(llm, tools=(convert_currency_to_inr, calculate_loan_plan, save_report_to_file))
 
     with st.spinner("Agent is querying live FX rates, running simulations, and generating your report..."):
-        result = agent.invoke({"messages": (("user", prompt),)})
+        result = agent.invoke({"messages": [{"role": "user", "content": prompt}]})
 
     tool_logs = list()
     financed_inr = None
