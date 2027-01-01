@@ -1,8 +1,12 @@
 ﻿import os
+import re
+import uuid
 import urllib.request
 import json
+import pandas as pd
 import streamlit as st
 from fpdf import FPDF
+from pypdf import PdfReader
 from dotenv import load_dotenv
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_core.tools import tool
@@ -12,7 +16,7 @@ load_dotenv()
 
 st.set_page_config(page_title="Equipment Loan AI Agent", page_icon="🤖", layout="wide")
 st.title("🤖 Autonomous Equipment Loan AI Agent")
-st.caption("Interactive Financial Planning Agent | Live FX Rates + EMI & Prepayment Math + PDF Export")
+st.caption("Interactive Financial Planning Agent | PDF Quote Upload + Live FX + Multi-Tenure & Telegram Export")
 
 # --- 1. Thread-Safe AI Tools ---
 @tool
@@ -44,7 +48,6 @@ def calculate_loan_plan(principal: float, annual_rate: float, months: int, extra
             f"Total Interest: ₹{total_interest:,.2f}"
         )
 
-    # Simulate accelerated payoff with extra monthly payment
     balance = principal
     actual_months = 0
     actual_interest = 0.0
@@ -75,6 +78,77 @@ def save_report_to_file(filename: str, content: str) -> str:
         f.write(content)
     return f"Report saved to {filename}"
 
+# --- 2. PDF, Comparison Table, Chart & Telegram Helpers ---
+def extract_pdf_text(uploaded_file) -> str:
+    reader = PdfReader(uploaded_file)
+    pages = list()
+    for i, page in enumerate(reader.pages, start=1):
+        txt = page.extract_text() or ""
+        if txt.strip():
+            pages.append(f"--- Page {i} ---\n{txt.strip()}")
+    return "\n\n".join(pages)[:12000]
+
+def simulate_tenure(principal: float, annual_rate: float, months: int, extra_payment: float = 0.0) -> dict:
+    r = (annual_rate / 12) / 100
+    emi = principal * r * ((1 + r) ** months) / (((1 + r) ** months) - 1)
+    balance = principal
+    actual_months = 0
+    total_paid = 0.0
+    while balance > 0 and actual_months < months * 2:
+        actual_months += 1
+        interest = balance * r
+        payment = emi + extra_payment
+        if balance + interest <= payment:
+            total_paid += balance + interest
+            balance = 0.0
+        else:
+            balance -= (payment - interest)
+            total_paid += payment
+    return {
+        "emi": emi,
+        "actual_months": actual_months,
+        "total_interest": max(0.0, total_paid - principal),
+        "total_payable": total_paid,
+    }
+
+def build_comparison_df(principal: float, annual_rate: float, selected_months: int, extra_payment: float = 0.0) -> pd.DataFrame:
+    tenures = sorted(set((12, 24, 36, 48, 60, selected_months)))
+    base_interest = simulate_tenure(principal, annual_rate, selected_months, extra_payment)["total_interest"]
+    rows = list()
+    for t in tenures:
+        m = simulate_tenure(principal, annual_rate, t, extra_payment)
+        diff = m["total_interest"] - base_interest
+        diff_str = "Baseline (Selected)" if t == selected_months else (f"Saves ₹{abs(diff):,.2f}" if diff < 0 else f"+₹{diff:,.2f} extra")
+        rows.append({
+            "Plan": f"⭐ {t} Months" if t == selected_months else f"{t} Months",
+            "Base EMI": f"₹{m['emi']:,.2f}",
+            "Monthly Outflow": f"₹{(m['emi'] + extra_payment):,.2f}",
+            "Actual Payoff": f"{m['actual_months']} mos",
+            "Total Interest": f"₹{m['total_interest']:,.2f}",
+            "Total Payable": f"₹{m['total_payable']:,.2f}",
+            "Interest vs. Selected": diff_str,
+        })
+    return pd.DataFrame(rows)
+
+def build_amortization_df(principal: float, annual_rate: float, months: int, extra_payment: float = 0.0) -> pd.DataFrame:
+    r = (annual_rate / 12) / 100
+    emi = principal * r * ((1 + r) ** months) / (((1 + r) ** months) - 1)
+    balance = principal
+    rows = list()
+    for m in range(1, months + 1):
+        if balance <= 0:
+            break
+        interest = balance * r
+        principal_paid = min(balance, (emi - interest) + extra_payment)
+        balance = max(0.0, balance - principal_paid)
+        rows.append({
+            "Month": m,
+            "Principal Paid (INR)": round(principal_paid, 2),
+            "Interest Paid (INR)": round(interest, 2),
+            "Remaining Balance (INR)": round(balance, 2),
+        })
+    return pd.DataFrame(rows)
+
 def create_pdf_bytes(report_text: str) -> bytes:
     pdf = FPDF()
     pdf.add_page()
@@ -86,67 +160,156 @@ def create_pdf_bytes(report_text: str) -> bytes:
     pdf.multi_cell(0, 7, clean_text)
     return bytes(pdf.output())
 
-# --- 2. Interactive Sidebar Controls ---
+def send_pdf_to_telegram(pdf_bytes: bytes, caption: str) -> tuple:
+    token = (os.getenv("TELEGRAM_BOT_TOKEN") or st.secrets.get("TELEGRAM_BOT_TOKEN", "")).strip()
+    chat_id = (os.getenv("TELEGRAM_CHAT_ID") or st.secrets.get("TELEGRAM_CHAT_ID", "")).strip()
+    if not token or not chat_id:
+        return False, "Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID in .env or Streamlit Secrets."
+
+    url = "https://api." + f"telegram.org/bot{token}/sendDocument"
+    boundary = f"----WebKitFormBoundary{uuid.uuid4().hex}"
+    header = (
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="chat_id"\r\n\r\n{chat_id}\r\n'
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="caption"\r\n\r\n{caption}\r\n'
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="document"; filename="equipment_loan_plan.pdf"\r\n'
+        f"Content-Type: application/pdf\r\n\r\n"
+    ).encode("utf-8")
+    body = header + pdf_bytes + f"\r\n--{boundary}--\r\n".encode("utf-8")
+
+    req = urllib.request.Request(url, data=body, headers={"Content-Type": f"multipart/form-data; boundary={boundary}"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            res = json.loads(resp.read().decode("utf-8"))
+            if res.get("ok"):
+                return True, "PDF report sent to your Telegram bot!"
+            return False, f"Telegram API error: {res}"
+    except Exception as e:
+        return False, f"Failed to send PDF: {e}"
+
+
+# --- 3. Interactive Sidebar Controls ---
 with st.sidebar:
+    st.header("📄 Vendor Quote PDF (Optional)")
+    uploaded_pdf = st.file_uploader("Upload Vendor Quote / Invoice", type=("pdf",))
+    quote_text = ""
+    if uploaded_pdf is not None:
+        quote_text = extract_pdf_text(uploaded_pdf)
+        if quote_text:
+            st.success(f"Loaded `{uploaded_pdf.name}` ({len(quote_text):,} chars)")
+            with st.expander("Preview Extracted PDF Text"):
+                st.text(quote_text[:1200] + ("..." if len(quote_text) > 1200 else ""))
+        else:
+            st.warning("No selectable text found in PDF.")
+
+    st.divider()
     st.header("⚙️ Loan & Currency Controls")
-    currency = st.selectbox("Equipment Currency", ["USD", "EUR", "GBP", "SGD", "JPY"], index=0)
-    equip_cost = st.number_input(f"Equipment Cost ({currency})", min_value=500.0, max_value=1000000.0, value=20000.0, step=500.0)
+    currency = st.selectbox("Equipment Currency", ("USD", "EUR", "GBP", "SGD", "JPY"), index=0, disabled=bool(quote_text))
+    equip_cost = st.number_input(f"Equipment Cost ({currency})", min_value=500.0, max_value=1000000.0, value=20000.0, step=500.0, disabled=bool(quote_text))
     down_payment_pct = st.slider("Down Payment (%)", min_value=0, max_value=50, value=0, step=5)
     tenure_months = st.slider("Loan Tenure (Months)", min_value=6, max_value=84, value=36, step=6)
     interest_rate = st.slider("Annual Interest Rate (%)", min_value=5.0, max_value=18.0, value=9.2, step=0.1)
     extra_payment = st.number_input("Optional Extra Monthly Payment (INR)", min_value=0.0, max_value=200000.0, value=0.0, step=1000.0)
     custom_notes = st.text_input("Optional Special Instructions", placeholder="e.g., Compare against a 24-month tenure")
 
-# --- 3. Main Workspace ---
+# --- 4. Main Workspace ---
 col1, col2, col3 = st.columns(3)
-col1.metric("Purchase Price", f"{equip_cost:,.0f} {currency}")
+col1.metric("Purchase Price", f"📄 {uploaded_pdf.name[:22]}" if quote_text else f"{equip_cost:,.0f} {currency}")
 col2.metric("Down Payment", f"{down_payment_pct}%")
 col3.metric("Loan Terms", f"{tenure_months} mos @ {interest_rate}%")
 
 if st.button("🚀 Run AI Agent", type="primary", use_container_width=True):
-    financed_amount = equip_cost * (1 - down_payment_pct / 100.0)
-    prompt = (
-        f"I am buying equipment costing {equip_cost:,.2f} {currency} with a {down_payment_pct}% down payment "
-        f"(so the financed amount is {financed_amount:,.2f} {currency}). "
-        f"1) Convert {financed_amount:,.2f} {currency} into INR using live exchange rates. "
-        f"2) Calculate the monthly EMI for that exact INR principal over {tenure_months} months at {interest_rate}% annual interest"
-        f"{f' including an extra monthly payment of {extra_payment:,.0f} INR' if extra_payment > 0 else ''}. "
-        f"3) Save a clear executive summary report to 'equipment_loan_plan.txt'. "
-        f"{f'Additional request: {custom_notes}' if custom_notes else ''}"
-    )
+    if quote_text:
+        prompt = (
+            f"Read this uploaded vendor quote PDF text to extract the vendor name, equipment item, currency, and total price:\n"
+            f"--- QUOTE START ---\n{quote_text}\n--- QUOTE END ---\n"
+            f"1) Apply a {down_payment_pct}% down payment to that quoted equipment price to find the financed amount in the quote's currency, then convert that financed amount into INR using `convert_currency_to_inr`.\n"
+            f"2) Calculate the monthly EMI for that exact INR principal over {tenure_months} months at {interest_rate}% annual interest"
+            f"{f' including an extra monthly payment of {extra_payment:,.0f} INR' if extra_payment > 0 else ''}.\n"
+            f"3) Save a clear executive summary report (including vendor & item details) to 'equipment_loan_plan.txt'. "
+            f"{f'Additional request: {custom_notes}' if custom_notes else ''}"
+        )
+    else:
+        financed_amount = equip_cost * (1 - down_payment_pct / 100.0)
+        prompt = (
+            f"I am buying equipment costing {equip_cost:,.2f} {currency} with a {down_payment_pct}% down payment "
+            f"(so the financed amount is {financed_amount:,.2f} {currency}). "
+            f"1) Convert {financed_amount:,.2f} {currency} into INR using live exchange rates. "
+            f"2) Calculate the monthly EMI for that exact INR principal over {tenure_months} months at {interest_rate}% annual interest"
+            f"{f' including an extra monthly payment of {extra_payment:,.0f} INR' if extra_payment > 0 else ''}. "
+            f"3) Save a clear executive summary report to 'equipment_loan_plan.txt'. "
+            f"{f'Additional request: {custom_notes}' if custom_notes else ''}"
+        )
 
     llm = ChatGoogleGenerativeAI(model="gemini-3.5-flash-lite")
-    agent = create_agent(llm, tools=[convert_currency_to_inr, calculate_loan_plan, save_report_to_file])
+    agent = create_agent(llm, tools=(convert_currency_to_inr, calculate_loan_plan, save_report_to_file))
 
     with st.spinner("Agent is querying live FX rates, running simulations, and generating your report..."):
-        result = agent.invoke({"messages": [("user", prompt)]})
+        result = agent.invoke({"messages": (("user", prompt),)})
 
-    with st.expander("🔍 View Autonomous Tool Execution Log", expanded=True):
-        step = 1
-        for msg in result["messages"]:
-            if getattr(msg, "type", "") == "tool":
-                st.write(f"**Step {step} (`{msg.name}`):** {msg.content}")
-                step += 1
+    tool_logs = list()
+    financed_inr = None
+    for msg in result["messages"]:
+        if getattr(msg, "type", "") == "tool":
+            tool_logs.append((msg.name, msg.content))
+            if msg.name == "convert_currency_to_inr":
+                m = re.search(r"Converted Amount:\s*₹(\d+,\d+\.\d+|\d+\.\d+)", msg.content)
+                if m:
+                    financed_inr = float(m.group(1).replace(",", ""))
 
-    st.subheader("Executive Summary")
-    st.markdown(result["messages"][-1].text)
-
+    report_text = ""
     if os.path.exists("equipment_loan_plan.txt"):
         with open("equipment_loan_plan.txt", "r", encoding="utf-8") as f:
             report_text = f.read()
 
-        dl_col1, dl_col2 = st.columns(2)
-        dl_col1.download_button(
-            label="⬇️ Download TXT Report",
-            data=report_text,
-            file_name="equipment_loan_plan.txt",
-            mime="text/plain",
-            use_container_width=True
-        )
-        dl_col2.download_button(
-            label="📄 Download PDF Report",
-            data=create_pdf_bytes(report_text),
-            file_name="equipment_loan_plan.pdf",
-            mime="application/pdf",
-            use_container_width=True
-        )
+    st.session_state["tool_logs"] = tool_logs
+    st.session_state["summary_md"] = result["messages"][-1].text
+    st.session_state["report_text"] = report_text or result["messages"][-1].text
+    st.session_state["financed_inr"] = financed_inr
+    st.session_state["sim_params"] = {"rate": interest_rate, "months": tenure_months, "extra": extra_payment}
+
+if "summary_md" in st.session_state:
+    with st.expander("🔍 View Autonomous Tool Execution Log", expanded=True):
+        for idx, (t_name, t_out) in enumerate(st.session_state["tool_logs"], start=1):
+            st.write(f"**Step {idx} (`{t_name}`):** {t_out}")
+
+    st.subheader("Executive Summary")
+    st.markdown(st.session_state["summary_md"])
+
+    fin_inr = st.session_state.get("financed_inr")
+    params = st.session_state.get("sim_params")
+    if fin_inr and fin_inr > 0 and params:
+        st.divider()
+        st.subheader("⚖️ Side-by-Side Multi-Tenure Comparison")
+        df_comp = build_comparison_df(fin_inr, params["rate"], params["months"], params["extra"])
+        st.dataframe(df_comp, use_container_width=True, hide_index=True)
+
+        st.divider()
+        st.subheader("📊 Interactive Amortization Breakdown")
+        df_amort = build_amortization_df(fin_inr, params["rate"], params["months"], params["extra"])
+        c1, c2 = st.columns(2)
+        with c1:
+            st.markdown("**Monthly Principal vs. Interest Paid (INR)**")
+            st.area_chart(df_amort.set_index("Month").loc[:, ("Principal Paid (INR)", "Interest Paid (INR)")])
+        with c2:
+            st.markdown("**Remaining Loan Principal Balance (INR)**")
+            st.line_chart(df_amort.set_index("Month").loc[:, ("Remaining Balance (INR)",)])
+        with st.expander("📅 View Month-by-Month Amortization Schedule"):
+            st.dataframe(df_amort, use_container_width=True, hide_index=True)
+
+    st.divider()
+    rep_txt = st.session_state["report_text"]
+    pdf_data = create_pdf_bytes(rep_txt)
+
+    dl_col1, dl_col2, dl_col3 = st.columns(3)
+    dl_col1.download_button("⬇️ Download TXT Report", data=rep_txt, file_name="equipment_loan_plan.txt", mime="text/plain", use_container_width=True)
+    dl_col2.download_button("📄 Download PDF Report", data=pdf_data, file_name="equipment_loan_plan.pdf", mime="application/pdf", use_container_width=True)
+    if dl_col3.button("📲 Send PDF to Telegram", use_container_width=True):
+        with st.spinner("Sending PDF to Telegram..."):
+            ok, msg = send_pdf_to_telegram(pdf_data, "📑 Equipment Loan Report (Streamlit Web App)")
+        if ok:
+            st.success(f"✅ {msg}")
+        else:
+            st.error(f"❌ {msg}")
