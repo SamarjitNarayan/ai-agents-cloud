@@ -51,4 +51,9 @@ jobs:
           path: equipment_loan_plan.txt
 
       - name: 7. Keep GitHub Actions Cron Alive (Prevent 60-Day Pause)
-        uses: gautamkrishnar/keepalive-workflow@v2
+        if: github.event_name == 'schedule'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions@noreply.local"
+          git commit --allow-empty -m "chore: keep scheduled workflow active"
+          git push
