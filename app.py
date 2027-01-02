@@ -1,4 +1,4 @@
-﻿import os
+import os
 import re
 import uuid
 import base64
@@ -20,6 +20,16 @@ st.set_page_config(page_title="Equipment Loan AI Agent", page_icon="🤖", layou
 st.title("🤖 Autonomous Equipment Loan AI Agent")
 st.caption("Interactive Financial Planning Agent | Multimodal Invoice OCR + Live FX + Multi-Tenure & Telegram Export")
 
+# Currency-specific defaults, min/max bounds, and selectable +/- step increments
+CURRENCY_CONFIG = {
+    "USD": {"min": 500.0, "max": 5_000_000.0, "default": 20_000.0, "steps": (500.0, 2_500.0, 10_000.0)},
+    "EUR": {"min": 500.0, "max": 5_000_000.0, "default": 20_000.0, "steps": (500.0, 2_500.0, 10_000.0)},
+    "GBP": {"min": 500.0, "max": 5_000_000.0, "default": 20_000.0, "steps": (500.0, 2_500.0, 10_000.0)},
+    "SGD": {"min": 500.0, "max": 5_000_000.0, "default": 25_000.0, "steps": (500.0, 2_500.0, 10_000.0)},
+    "JPY": {"min": 50_000.0, "max": 500_000_000.0, "default": 3_000_000.0, "steps": (50_000.0, 250_000.0, 1_000_000.0)},
+}
+
+
 # --- 1. Thread-Safe AI Tools ---
 @tool
 def convert_currency_to_inr(amount: float, source_currency: str) -> str:
@@ -34,6 +44,7 @@ def convert_currency_to_inr(amount: float, source_currency: str) -> str:
         rate = float(data["rate"])
         inr_amount = amount * rate
         return f"Exchange Rate: 1 {curr.upper()} = {rate} INR | Converted Amount: ₹{inr_amount:,.2f} INR"
+
 
 @tool
 def calculate_loan_plan(principal: float, annual_rate: float, months: int, extra_monthly_payment: float = 0.0) -> str:
@@ -73,12 +84,15 @@ def calculate_loan_plan(principal: float, annual_rate: float, months: int, extra
         f"(saves {months_saved} months & ₹{interest_saved:,.2f} in interest)"
     )
 
+
 @tool
 def save_report_to_file(filename: str, content: str) -> str:
     """Save a clean plain-text report to a file in the current project folder."""
-    with open(filename, "w", encoding="utf-8") as f:
+    safe_name = os.path.basename(filename)
+    with open(safe_name, "w", encoding="utf-8") as f:
         f.write(content)
-    return f"Report saved to {filename}"
+    return f"Report saved to {safe_name}"
+
 
 # --- 2. Multimodal OCR, Comparison Table, Chart & Telegram Helpers ---
 def extract_invoice_content(uploaded_file) -> tuple:
@@ -90,7 +104,7 @@ def extract_invoice_content(uploaded_file) -> tuple:
     if mime_type == "application/pdf":
         uploaded_file.seek(0)
         reader = PdfReader(uploaded_file)
-        pages = list()
+        pages = []
         for i, page in enumerate(reader.pages, start=1):
             txt = page.extract_text() or ""
             if txt.strip():
@@ -104,7 +118,7 @@ def extract_invoice_content(uploaded_file) -> tuple:
     vision_llm = ChatGoogleGenerativeAI(model="gemini-3.5-flash-lite", temperature=0)
     ocr_prompt = (
         "Transcribe all key details from this vendor quote or invoice document accurately. "
-        "Explicitly list: Vendor Name, Buyer Name, Quote/Invoice Number, Date, Currency (3-letter ISO code like USD, EUR, GBP, INR), "
+        "Explicitly list: Vendor Name, Buyer Name, Quote/Invoice Number, Date, Currency (3-letter ISO code like USD, EUR, GBP, JPY, INR), "
         "all Equipment Line Items with quantities and prices, and the Final Total Quoted Amount."
     )
     msg = HumanMessage(
@@ -116,6 +130,7 @@ def extract_invoice_content(uploaded_file) -> tuple:
     response = vision_llm.invoke([msg])
     ocr_text = response.text if hasattr(response, "text") else str(response.content)
     return ocr_text.strip()[:12000], "Gemini Vision OCR"
+
 
 def simulate_tenure(principal: float, annual_rate: float, months: int, extra_payment: float = 0.0) -> dict:
     r = (annual_rate / 12) / 100
@@ -140,14 +155,19 @@ def simulate_tenure(principal: float, annual_rate: float, months: int, extra_pay
         "total_payable": total_paid,
     }
 
+
 def build_comparison_df(principal: float, annual_rate: float, selected_months: int, extra_payment: float = 0.0) -> pd.DataFrame:
     tenures = sorted(set((12, 24, 36, 48, 60, selected_months)))
     base_interest = simulate_tenure(principal, annual_rate, selected_months, extra_payment)["total_interest"]
-    rows = list()
+    rows = []
     for t in tenures:
         m = simulate_tenure(principal, annual_rate, t, extra_payment)
         diff = m["total_interest"] - base_interest
-        diff_str = "Baseline (Selected)" if t == selected_months else (f"Saves ₹{abs(diff):,.2f}" if diff < 0 else f"+₹{diff:,.2f} extra")
+        diff_str = (
+            "Baseline (Selected)"
+            if t == selected_months
+            else (f"Saves ₹{abs(diff):,.2f}" if diff < 0 else f"+₹{diff:,.2f} extra")
+        )
         rows.append({
             "Plan": f"⭐ {t} Months" if t == selected_months else f"{t} Months",
             "Base EMI": f"₹{m['emi']:,.2f}",
@@ -159,11 +179,12 @@ def build_comparison_df(principal: float, annual_rate: float, selected_months: i
         })
     return pd.DataFrame(rows)
 
+
 def build_amortization_df(principal: float, annual_rate: float, months: int, extra_payment: float = 0.0) -> pd.DataFrame:
     r = (annual_rate / 12) / 100
     emi = principal * r * ((1 + r) ** months) / (((1 + r) ** months) - 1)
     balance = principal
-    rows = list()
+    rows = []
     for m in range(1, months + 1):
         if balance <= 0.01:
             break
@@ -178,16 +199,34 @@ def build_amortization_df(principal: float, annual_rate: float, months: int, ext
         })
     return pd.DataFrame(rows)
 
+
 def create_pdf_bytes(report_text: str) -> bytes:
+    """Renders clean, Markdown-stripped PDF bytes safe for Latin-1 core fonts."""
     pdf = FPDF()
     pdf.add_page()
+    pdf.set_auto_page_break(auto=True, margin=15)
+
     pdf.set_font("Helvetica", "B", 16)
-    pdf.cell(0, 10, "Equipment Loan Plan Summary", ln=True)
+    pdf.cell(0, 10, "Equipment Loan Plan Summary", new_x="LMARGIN", new_y="NEXT")
     pdf.ln(4)
+
+    clean_text = (
+        report_text.replace("₹", "INR ")
+        .replace("**", "")
+        .replace("### ", "")
+        .replace("## ", "")
+        .replace("# ", "")
+    )
+    clean_text = clean_text.encode("latin-1", "replace").decode("latin-1")
+
     pdf.set_font("Helvetica", size=11)
-    clean_text = report_text.replace("₹", "INR ").encode("latin-1", "replace").decode("latin-1")
-    pdf.multi_cell(0, 7, clean_text)
+    for line in clean_text.splitlines():
+        if line.strip() == "":
+            pdf.ln(3)
+        else:
+            pdf.multi_cell(0, 6, line)
     return bytes(pdf.output())
+
 
 def send_pdf_to_telegram(pdf_bytes: bytes, caption: str) -> tuple:
     token = (os.getenv("TELEGRAM_BOT_TOKEN") or st.secrets.get("TELEGRAM_BOT_TOKEN", "")).strip()
@@ -208,7 +247,12 @@ def send_pdf_to_telegram(pdf_bytes: bytes, caption: str) -> tuple:
     ).encode("utf-8")
     body = header + pdf_bytes + f"\r\n--{boundary}--\r\n".encode("utf-8")
 
-    req = urllib.request.Request(url, data=body, headers={"Content-Type": f"multipart/form-data; boundary={boundary}"}, method="POST")
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        method="POST",
+    )
     try:
         with urllib.request.urlopen(req, timeout=20) as resp:
             res = json.loads(resp.read().decode("utf-8"))
@@ -249,12 +293,49 @@ with st.sidebar:
 
     st.divider()
     st.header("⚙️ Loan & Currency Controls")
-    currency = st.selectbox("Equipment Currency", ("USD", "EUR", "GBP", "SGD", "JPY"), index=0, disabled=bool(quote_text))
-    equip_cost = st.number_input(f"Equipment Cost ({currency})", min_value=500.0, max_value=1000000.0, value=20000.0, step=500.0, disabled=bool(quote_text))
+    currency = st.selectbox(
+        "Equipment Currency",
+        tuple(CURRENCY_CONFIG.keys()),
+        index=0,
+        disabled=bool(quote_text),
+    )
+
+    cfg = CURRENCY_CONFIG[currency]
+    step_size = st.selectbox(
+        f"Cost Step Increment ({currency})",
+        options=cfg["steps"],
+        format_func=lambda x: f"± {x:,.0f} {currency} per click",
+        disabled=bool(quote_text),
+    )
+
+    equip_cost = st.number_input(
+        f"Equipment Cost ({currency})",
+        min_value=cfg["min"],
+        max_value=cfg["max"],
+        value=cfg["default"],
+        step=step_size,
+        format="%.0f",
+        help=f"Allowed range: {cfg['min']:,.0f} to {cfg['max']:,.0f} {currency}. Each +/- click adjusts by {step_size:,.0f} {currency}.",
+        disabled=bool(quote_text),
+    )
+    if not quote_text:
+        st.caption(f"Range: **{cfg['min']:,.0f}** – **{cfg['max']:,.0f} {currency}** | Step: **±{step_size:,.0f}**")
+
     down_payment_pct = st.slider("Down Payment (%)", min_value=0, max_value=50, value=0, step=5)
     tenure_months = st.slider("Loan Tenure (Months)", min_value=6, max_value=84, value=36, step=6)
     interest_rate = st.slider("Annual Interest Rate (%)", min_value=5.0, max_value=18.0, value=9.2, step=0.1)
-    extra_payment = st.number_input("Optional Extra Monthly Payment (INR)", min_value=0.0, max_value=200000.0, value=0.0, step=1000.0)
+
+    extra_payment = st.number_input(
+        "Optional Extra Monthly Payment (INR)",
+        min_value=0.0,
+        max_value=500_000.0,
+        value=0.0,
+        step=1_000.0,
+        format="%.0f",
+        help="Allowed range: 0 to 500,000 INR. Each +/- click adjusts by 1,000 INR.",
+    )
+    st.caption("Range: **0** – **500,000 INR** | Step: **±1,000 INR**")
+
     custom_notes = st.text_input("Optional Special Instructions", placeholder="e.g., Compare against a 24-month tenure")
 
 # --- 4. Main Workspace ---
@@ -264,6 +345,9 @@ col2.metric("Down Payment", f"{down_payment_pct}%")
 col3.metric("Loan Terms", f"{tenure_months} mos @ {interest_rate}%")
 
 if st.button("🚀 Run AI Agent", type="primary", use_container_width=True):
+    # Unique per-run filename prevents concurrent multi-user file collisions
+    session_report_file = f"equipment_loan_plan_{uuid.uuid4().hex[:8]}.txt"
+
     if quote_text:
         prompt = (
             f"Read this extracted vendor quote/invoice text to identify the vendor name, equipment item, currency, and total price:\n"
@@ -271,7 +355,7 @@ if st.button("🚀 Run AI Agent", type="primary", use_container_width=True):
             f"1) Apply a {down_payment_pct}% down payment to that quoted equipment price to find the financed amount in the quote's currency, then convert that financed amount into INR using `convert_currency_to_inr`.\n"
             f"2) Calculate the monthly EMI for that exact INR principal over {tenure_months} months at {interest_rate}% annual interest"
             f"{f' including an extra monthly payment of {extra_payment:,.0f} INR' if extra_payment > 0 else ''}.\n"
-            f"3) Save a clear executive summary report (including vendor & item details) to 'equipment_loan_plan.txt'. "
+            f"3) Save a clear executive summary report (including vendor & item details) to '{session_report_file}'. "
             f"{f'Additional request: {custom_notes}' if custom_notes else ''}"
         )
     else:
@@ -282,17 +366,17 @@ if st.button("🚀 Run AI Agent", type="primary", use_container_width=True):
             f"1) Convert {financed_amount:,.2f} {currency} into INR using live exchange rates. "
             f"2) Calculate the monthly EMI for that exact INR principal over {tenure_months} months at {interest_rate}% annual interest"
             f"{f' including an extra monthly payment of {extra_payment:,.0f} INR' if extra_payment > 0 else ''}. "
-            f"3) Save a clear executive summary report to 'equipment_loan_plan.txt'. "
+            f"3) Save a clear executive summary report to '{session_report_file}'. "
             f"{f'Additional request: {custom_notes}' if custom_notes else ''}"
         )
 
-    llm = ChatGoogleGenerativeAI(model="gemini-3.5-flash-lite")
+    llm = ChatGoogleGenerativeAI(model="gemini-3.5-flash-lite", temperature=0)
     agent = create_agent(llm, tools=(convert_currency_to_inr, calculate_loan_plan, save_report_to_file))
 
     with st.spinner("Agent is querying live FX rates, running simulations, and generating your report..."):
         result = agent.invoke({"messages": [{"role": "user", "content": prompt}]})
 
-    tool_logs = list()
+    tool_logs = []
     financed_inr = None
     for msg in result["messages"]:
         if getattr(msg, "type", "") == "tool":
@@ -303,9 +387,13 @@ if st.button("🚀 Run AI Agent", type="primary", use_container_width=True):
                     financed_inr = float(m.group(1).replace(",", ""))
 
     report_text = ""
-    if os.path.exists("equipment_loan_plan.txt"):
-        with open("equipment_loan_plan.txt", "r", encoding="utf-8") as f:
+    if os.path.exists(session_report_file):
+        with open(session_report_file, "r", encoding="utf-8") as f:
             report_text = f.read()
+        try:
+            os.remove(session_report_file)
+        except OSError:
+            pass
 
     st.session_state["tool_logs"] = tool_logs
     st.session_state["summary_md"] = result["messages"][-1].text
@@ -347,8 +435,20 @@ if "summary_md" in st.session_state:
     pdf_data = create_pdf_bytes(rep_txt)
 
     dl_col1, dl_col2, dl_col3 = st.columns(3)
-    dl_col1.download_button("⬇️ Download TXT Report", data=rep_txt, file_name="equipment_loan_plan.txt", mime="text/plain", use_container_width=True)
-    dl_col2.download_button("📄 Download PDF Report", data=pdf_data, file_name="equipment_loan_plan.pdf", mime="application/pdf", use_container_width=True)
+    dl_col1.download_button(
+        "⬇️ Download TXT Report",
+        data=rep_txt,
+        file_name="equipment_loan_plan.txt",
+        mime="text/plain",
+        use_container_width=True,
+    )
+    dl_col2.download_button(
+        "📄 Download PDF Report",
+        data=pdf_data,
+        file_name="equipment_loan_plan.pdf",
+        mime="application/pdf",
+        use_container_width=True,
+    )
     if dl_col3.button("📲 Send PDF to Telegram", use_container_width=True):
         with st.spinner("Sending PDF to Telegram..."):
             ok, msg = send_pdf_to_telegram(pdf_data, "📑 Equipment Loan Report (Streamlit Web App)")
