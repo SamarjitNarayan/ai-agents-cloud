@@ -20,7 +20,7 @@ st.set_page_config(page_title="Equipment Loan AI Agent", page_icon="🤖", layou
 st.title("🤖 Autonomous Equipment Loan AI Agent")
 st.caption("Interactive Financial Planning Agent | Multimodal Invoice OCR + Live FX + Multi-Tenure & Telegram Export")
 
-# Currency-specific defaults, min/max bounds, step increments, and typical financing rates
+# Currency-specific labels, min/max bounds, step increments, and typical financing rates
 CURRENCY_CONFIG = {
     "USD": {"label": "USD - US Dollars", "min": 500.0, "max": 5_000_000.0, "default": 20_000.0, "steps": (500.0, 2_500.0, 10_000.0), "rate": 9.2},
     "EUR": {"label": "EUR - Euro", "min": 500.0, "max": 5_000_000.0, "default": 20_000.0, "steps": (500.0, 2_500.0, 10_000.0), "rate": 9.2},
@@ -34,10 +34,9 @@ CURRENCY_CONFIG = {
     "KRW": {"label": "KRW - South Korean Won", "min": 500_000.0, "max": 5_000_000_000.0, "default": 30_000_000.0, "steps": (500_000.0, 2_500_000.0, 10_000_000.0), "rate": 4.5},
 }
 
-# Fixed USD-pegged rates for Gulf currencies not directly listed on ECB/Frankfurter
 USD_PEGGED_RATES = {
-    "aed": 3.6725,  # 1 USD = 3.6725 AED
-    "sar": 3.7500,  # 1 USD = 3.7500 SAR
+    "aed": 3.6725,
+    "sar": 3.7500,
 }
 
 # --- 1. Thread-Safe AI Tools ---
@@ -48,7 +47,6 @@ def convert_currency_to_inr(amount: float, source_currency: str) -> str:
     if curr == "inr":
         return f"Exchange Rate: 1 INR = 1.00 INR | Converted Amount: ₹{amount:,.2f} INR"
 
-    # Handle USD-pegged Middle East currencies (AED, SAR) via live USD/INR rate
     if curr in USD_PEGGED_RATES:
         peg = USD_PEGGED_RATES[curr]
         url = "https://api." + "frankfurter.dev/v2/rate/usd/inr"
@@ -75,10 +73,7 @@ def convert_currency_to_inr(amount: float, source_currency: str) -> str:
 def calculate_loan_plan(principal: float, annual_rate: float, months: int, extra_monthly_payment: float = 0.0) -> str:
     """Calculate standard monthly EMI, total interest, and interest saved if paying extra each month."""
     r = (annual_rate / 12) / 100
-    if r == 0:
-        emi = principal / months
-    else:
-        emi = principal * r * ((1 + r) ** months) / (((1 + r) ** months) - 1)
+    emi = (principal / months) if r == 0 else (principal * r * ((1 + r) ** months) / (((1 + r) ** months) - 1))
     total_payable = emi * months
     total_interest = total_payable - principal
 
@@ -86,7 +81,8 @@ def calculate_loan_plan(principal: float, annual_rate: float, months: int, extra
         return (
             f"Monthly EMI: ₹{emi:,.2f} | "
             f"Total Payable: ₹{total_payable:,.2f} | "
-            f"Total Interest: ₹{total_interest:,.2f}"
+            f"Total Interest: ₹{total_interest:,.2f} | "
+            f"[Params: rate={annual_rate}, months={months}, extra=0]"
         )
 
     balance = principal
@@ -109,7 +105,8 @@ def calculate_loan_plan(principal: float, annual_rate: float, months: int, extra
     return (
         f"Base Monthly EMI: ₹{emi:,.2f} | "
         f"With ₹{extra_monthly_payment:,.0f}/mo Extra: Paid off in {actual_months} months "
-        f"(saves {months_saved} months & ₹{interest_saved:,.2f} in interest)"
+        f"(saves {months_saved} months & ₹{interest_saved:,.2f} in interest) | "
+        f"[Params: rate={annual_rate}, months={months}, extra={extra_monthly_payment}]"
     )
 
 @tool
@@ -120,13 +117,77 @@ def save_report_to_file(filename: str, content: str) -> str:
         f.write(content)
     return f"Report saved to {safe_name}"
 
-# --- 2. Multimodal OCR, Comparison Table, Chart & Telegram Helpers ---
+# --- 2. Multimodal OCR, Simulation, Words, PDF & Telegram Helpers ---
+CURRENCY_UNITS = {
+    "USD": ("US Dollar", "US Dollars", "Cent", "Cents", False),
+    "EUR": ("Euro", "Euros", "Cent", "Cents", False),
+    "GBP": ("British Pound", "British Pounds", "Penny", "Pence", False),
+    "SGD": ("Singapore Dollar", "Singapore Dollars", "Cent", "Cents", False),
+    "JPY": ("Japanese Yen", "Japanese Yen", None, None, False),
+    "CNY": ("Chinese Yuan", "Chinese Yuan", "Fen", "Fen", False),
+    "RUB": ("Russian Ruble", "Russian Rubles", "Kopeck", "Kopecks", False),
+    "AED": ("UAE Dirham", "UAE Dirhams", "Fil", "Fils", False),
+    "SAR": ("Saudi Riyal", "Saudi Riyals", "Halala", "Halalas", False),
+    "KRW": ("South Korean Won", "South Korean Won", None, None, False),
+    "INR": ("Indian Rupee", "Indian Rupees", "Paisa", "Paise", True),
+}
+
+def _chunk_to_words(n: int) -> str:
+    ones = ("", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine",
+            "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen",
+            "Seventeen", "Eighteen", "Nineteen")
+    tens = ("", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety")
+    words = []
+    if n >= 100:
+        words.append(f"{ones[n // 100]} Hundred")
+        n %= 100
+    if n >= 20:
+        words.append(tens[n // 10])
+        n %= 10
+    if n > 0:
+        words.append(ones[n])
+    return " ".join(words)
+
+def _int_to_words(num: int, indian_system: bool = False) -> str:
+    if num == 0:
+        return "Zero"
+    parts = []
+    scales = (
+        ((10_000_000, "Crore"), (100_000, "Lakh"), (1_000, "Thousand"), (1, ""))
+        if indian_system
+        else ((1_000_000_000, "Billion"), (1_000_000, "Million"), (1_000, "Thousand"), (1, ""))
+    )
+    for divisor, label in scales:
+        chunk = num // divisor
+        if chunk > 0:
+            parts.append(f"{_chunk_to_words(chunk)} {label}".strip())
+            num %= divisor
+    return " ".join(parts)
+
+def amount_to_words(amount: float, currency_code: str) -> str:
+    """Converts any amount—including paise, cents, pence, fils, etc.—into clean English words."""
+    singular, plural, sub_singular, sub_plural, is_indian = CURRENCY_UNITS.get(
+        currency_code.upper(), (currency_code, currency_code, "Cent", "Cents", False)
+    )
+    if sub_singular is None:
+        whole = int(round(amount))
+        return f"{_int_to_words(whole, is_indian)} {singular if whole == 1 else plural}"
+
+    total_subunits = int(round(amount * 100))
+    whole, fraction = total_subunits // 100, total_subunits % 100
+    whole_label = singular if whole == 1 else plural
+    if fraction == 0:
+        return f"{_int_to_words(whole, is_indian)} {whole_label}"
+    sub_label = sub_singular if fraction == 1 else sub_plural
+    if whole == 0:
+        return f"{_int_to_words(fraction, is_indian)} {sub_label}"
+    return f"{_int_to_words(whole, is_indian)} {whole_label} and {_int_to_words(fraction, is_indian)} {sub_label}"
+
 def extract_invoice_content(uploaded_file) -> tuple:
     """Extracts text via pypdf for digital PDFs, or falls back to Gemini Vision OCR for scanned PDFs/images."""
     file_bytes = uploaded_file.getvalue()
     mime_type = uploaded_file.type or "application/pdf"
 
-    # Fast path: digital PDF with selectable text
     if mime_type == "application/pdf":
         uploaded_file.seek(0)
         reader = PdfReader(uploaded_file)
@@ -139,7 +200,6 @@ def extract_invoice_content(uploaded_file) -> tuple:
         if len(extracted) >= 30:
             return extracted[:12000], "Digital PDF Text"
 
-    # Multimodal Vision OCR fallback for scanned PDFs or invoice photos
     b64_data = base64.b64encode(file_bytes).decode("utf-8")
     vision_llm = ChatGoogleGenerativeAI(model="gemini-3.5-flash-lite", temperature=0)
     ocr_prompt = (
@@ -160,10 +220,7 @@ def extract_invoice_content(uploaded_file) -> tuple:
 
 def simulate_tenure(principal: float, annual_rate: float, months: int, extra_payment: float = 0.0) -> dict:
     r = (annual_rate / 12) / 100
-    if r == 0:
-        emi = principal / months
-    else:
-        emi = principal * r * ((1 + r) ** months) / (((1 + r) ** months) - 1)
+    emi = (principal / months) if r == 0 else (principal * r * ((1 + r) ** months) / (((1 + r) ** months) - 1))
     balance = principal
     actual_months = 0
     total_paid = 0.0
@@ -209,10 +266,7 @@ def build_comparison_df(principal: float, annual_rate: float, selected_months: i
 
 def build_amortization_df(principal: float, annual_rate: float, months: int, extra_payment: float = 0.0) -> pd.DataFrame:
     r = (annual_rate / 12) / 100
-    if r == 0:
-        emi = principal / months
-    else:
-        emi = principal * r * ((1 + r) ** months) / (((1 + r) ** months) - 1)
+    emi = (principal / months) if r == 0 else (principal * r * ((1 + r) ** months) / (((1 + r) ** months) - 1))
     balance = principal
     rows = []
     for m in range(1, months + 1):
@@ -336,19 +390,21 @@ with st.sidebar:
         disabled=bool(quote_text),
     )
 
+    cost_fmt = "%.0f" if currency in ("JPY", "KRW") else "%.2f"
     equip_cost = st.number_input(
         f"Equipment Cost ({currency})",
         min_value=cfg["min"],
         max_value=cfg["max"],
         value=cfg["default"],
         step=step_size,
-        format="%.0f",
+        format=cost_fmt,
         help=f"Allowed range: {cfg['min']:,.0f} to {cfg['max']:,.0f} {currency}. Each +/- click adjusts by {step_size:,.0f} {currency}.",
         disabled=bool(quote_text),
     )
     if not quote_text:
+        st.caption(f"💬 **{amount_to_words(equip_cost, currency)}**")
         st.caption(
-            f"Entered: **{equip_cost:,.0f} {currency}** | "
+            f"Entered: **{equip_cost:,.2f} {currency}** | "
             f"Range: **{cfg['min']:,.0f}** – **{cfg['max']:,.0f}** | Step: **±{step_size:,.0f}**"
         )
 
@@ -371,30 +427,69 @@ with st.sidebar:
         max_value=500_000.0,
         value=0.0,
         step=1_000.0,
-        format="%.0f",
+        format="%.2f",
         help="Allowed range: 0 to 500,000 INR. Each +/- click adjusts by 1,000 INR.",
     )
-    st.caption(f"Entered: **{extra_payment:,.0f} INR** | Range: **0** – **500,000** | Step: **±1,000**")
+    st.caption(f"💬 **{amount_to_words(extra_payment, 'INR')}**")
+    st.caption(f"Entered: **{extra_payment:,.2f} INR** | Range: **0** – **500,000** | Step: **±1,000**")
 
     custom_notes = st.text_input("Optional Special Instructions", placeholder="e.g., Compare against a 24-month tenure")
 
 # --- 4. Main Workspace ---
-col1, col2, col3 = st.columns(3)
-col1.metric("Purchase Price", f"📄 {uploaded_doc.name[:22]}" if quote_text else f"{equip_cost:,.0f} {currency}")
-col2.metric("Down Payment", f"{down_payment_pct}%")
-col3.metric("Loan Terms", f"{tenure_months} mos @ {interest_rate}%")
+input_mode = st.radio(
+    "Input Mode",
+    ("🎛️ Sidebar Controls / Invoice Upload", "💬 Natural Language Instruction"),
+    horizontal=True,
+)
+
+nl_prompt = ""
+if input_mode == "💬 Natural Language Instruction":
+    nl_prompt = st.text_area(
+        "Describe your loan request in plain English (any unmentioned settings inherit from the left sidebar):",
+        value="Tell me the EMI in INR for a loan of 20K USD at 3% rate with initial 20% down payment.",
+        height=90,
+        placeholder="e.g., Calculate EMI in INR for 3,000,000 JPY equipment at 1.5% interest for 48 months with 15% down payment.",
+    )
+else:
+    col1, col2, col3 = st.columns(3)
+    col1.metric("Purchase Price", f"📄 {uploaded_doc.name[:22]}" if quote_text else f"{equip_cost:,.2f} {currency}")
+    col2.metric("Down Payment", f"{down_payment_pct}%")
+    col3.metric("Loan Terms", f"{tenure_months} mos @ {interest_rate}%")
 
 if st.button("🚀 Run AI Agent", type="primary", use_container_width=True):
-    # Unique per-run filename prevents concurrent multi-user file collisions
     session_report_file = f"equipment_loan_plan_{uuid.uuid4().hex[:8]}.txt"
 
-    if quote_text:
+    if input_mode == "💬 Natural Language Instruction":
+        if not nl_prompt.strip():
+            st.warning("Please enter a loan instruction first.")
+            st.stop()
+        invoice_context = (
+            f"\nAn invoice is also uploaded in the sidebar:\n--- QUOTE START ---\n{quote_text}\n--- QUOTE END ---\n"
+            if quote_text
+            else ""
+        )
+        prompt = (
+            f"User Instruction: {nl_prompt.strip()}\n"
+            f"{invoice_context}\n"
+            f"Sidebar Fallback Defaults (use these ONLY if the user did not specify them in their instruction above):\n"
+            f"- Equipment Price & Currency: {equip_cost:,.2f} {currency}\n"
+            f"- Down Payment: {down_payment_pct}%\n"
+            f"- Loan Tenure: {tenure_months} months\n"
+            f"- Annual Interest Rate: {interest_rate}%\n"
+            f"- Extra Monthly Payment: {extra_payment:,.2f} INR\n\n"
+            f"Execution Steps:\n"
+            f"1) Determine the final equipment price, currency, down payment %, tenure (months), annual interest rate %, and extra monthly payment (INR) by combining the user's explicit instruction with the sidebar fallbacks (and uploaded invoice if referenced).\n"
+            f"2) Deduct the down payment % from the equipment price to find the net financed amount in the source currency, then convert that net financed amount into INR using `convert_currency_to_inr`.\n"
+            f"3) Calculate the exact monthly EMI in INR using `calculate_loan_plan`.\n"
+            f"4) Save a clear executive summary report to '{session_report_file}' using `save_report_to_file`, then present the summary."
+        )
+    elif quote_text:
         prompt = (
             f"Read this extracted vendor quote/invoice text to identify the vendor name, equipment item, currency, and total price:\n"
             f"--- QUOTE START ---\n{quote_text}\n--- QUOTE END ---\n"
             f"1) Apply a {down_payment_pct}% down payment to that quoted equipment price to find the financed amount in the quote's currency, then convert that financed amount into INR using `convert_currency_to_inr`.\n"
             f"2) Calculate the monthly EMI for that exact INR principal over {tenure_months} months at {interest_rate}% annual interest"
-            f"{f' including an extra monthly payment of {extra_payment:,.0f} INR' if extra_payment > 0 else ''}.\n"
+            f"{f' including an extra monthly payment of {extra_payment:,.2f} INR' if extra_payment > 0 else ''}.\n"
             f"3) Save a clear executive summary report (including vendor & item details) to '{session_report_file}'. "
             f"{f'Additional request: {custom_notes}' if custom_notes else ''}"
         )
@@ -405,7 +500,7 @@ if st.button("🚀 Run AI Agent", type="primary", use_container_width=True):
             f"(so the financed amount is {financed_amount:,.2f} {currency}). "
             f"1) Convert {financed_amount:,.2f} {currency} into INR using live exchange rates. "
             f"2) Calculate the monthly EMI for that exact INR principal over {tenure_months} months at {interest_rate}% annual interest"
-            f"{f' including an extra monthly payment of {extra_payment:,.0f} INR' if extra_payment > 0 else ''}. "
+            f"{f' including an extra monthly payment of {extra_payment:,.2f} INR' if extra_payment > 0 else ''}. "
             f"3) Save a clear executive summary report to '{session_report_file}'. "
             f"{f'Additional request: {custom_notes}' if custom_notes else ''}"
         )
@@ -418,6 +513,8 @@ if st.button("🚀 Run AI Agent", type="primary", use_container_width=True):
 
     tool_logs = []
     financed_inr = None
+    parsed_params = {"rate": interest_rate, "months": tenure_months, "extra": extra_payment}
+
     for msg in result["messages"]:
         if getattr(msg, "type", "") == "tool":
             tool_logs.append((msg.name, msg.content))
@@ -425,6 +522,14 @@ if st.button("🚀 Run AI Agent", type="primary", use_container_width=True):
                 m = re.search(r"Converted Amount:\s*₹([0-9,]+\.\d+)", msg.content)
                 if m:
                     financed_inr = float(m.group(1).replace(",", ""))
+            elif msg.name == "calculate_loan_plan":
+                pm = re.search(r"\[Params:\s*rate=([0-9.]+),\s*months=(\d+),\s*extra=([0-9.]+)\]", msg.content)
+                if pm:
+                    parsed_params = {
+                        "rate": float(pm.group(1)),
+                        "months": int(pm.group(2)),
+                        "extra": float(pm.group(3)),
+                    }
 
     report_text = ""
     if os.path.exists(session_report_file):
@@ -439,7 +544,7 @@ if st.button("🚀 Run AI Agent", type="primary", use_container_width=True):
     st.session_state["summary_md"] = result["messages"][-1].text
     st.session_state["report_text"] = report_text or result["messages"][-1].text
     st.session_state["financed_inr"] = financed_inr
-    st.session_state["sim_params"] = {"rate": interest_rate, "months": tenure_months, "extra": extra_payment}
+    st.session_state["sim_params"] = parsed_params
 
 if "summary_md" in st.session_state:
     with st.expander("🔍 View Autonomous Tool Execution Log", expanded=True):
