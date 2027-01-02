@@ -290,7 +290,7 @@ def create_pdf_bytes(report_text: str) -> bytes:
     pdf.set_auto_page_break(auto=True, margin=15)
 
     pdf.set_font("Helvetica", "B", 16)
-    pdf.cell(0, 10, "Equipment Loan Plan Summary", new_x="LMARGIN", new_y="NEXT")
+    pdf.cell(pdf.epw, 10, "Equipment Loan Plan Summary", new_x="LMARGIN", new_y="NEXT")
     pdf.ln(4)
 
     clean_text = (
@@ -304,10 +304,11 @@ def create_pdf_bytes(report_text: str) -> bytes:
 
     pdf.set_font("Helvetica", size=11)
     for line in clean_text.splitlines():
+        pdf.set_x(pdf.l_margin)
         if line.strip() == "":
             pdf.ln(3)
         else:
-            pdf.multi_cell(0, 6, line)
+            pdf.multi_cell(pdf.epw, 6, line, new_x="LMARGIN", new_y="NEXT")
     return bytes(pdf.output())
 
 def send_pdf_to_telegram(pdf_bytes: bytes, caption: str) -> tuple:
