@@ -22,16 +22,16 @@ st.caption("Interactive Financial Planning Agent | Multimodal Invoice OCR + Live
 
 # Currency-specific defaults, min/max bounds, step increments, and typical financing rates
 CURRENCY_CONFIG = {
-    "USD": {"min": 500.0, "max": 5_000_000.0, "default": 20_000.0, "steps": (500.0, 2_500.0, 10_000.0), "rate": 9.2},
-    "EUR": {"min": 500.0, "max": 5_000_000.0, "default": 20_000.0, "steps": (500.0, 2_500.0, 10_000.0), "rate": 9.2},
-    "GBP": {"min": 500.0, "max": 5_000_000.0, "default": 20_000.0, "steps": (500.0, 2_500.0, 10_000.0), "rate": 9.2},
-    "SGD": {"min": 500.0, "max": 5_000_000.0, "default": 25_000.0, "steps": (500.0, 2_500.0, 10_000.0), "rate": 9.2},
-    "JPY": {"min": 50_000.0, "max": 500_000_000.0, "default": 3_000_000.0, "steps": (50_000.0, 250_000.0, 1_000_000.0), "rate": 1.5},
-    "CNY": {"min": 5_000.0, "max": 50_000_000.0, "default": 150_000.0, "steps": (5_000.0, 25_000.0, 100_000.0), "rate": 3.5},
-    "RUB": {"min": 50_000.0, "max": 500_000_000.0, "default": 1_800_000.0, "steps": (50_000.0, 250_000.0, 1_000_000.0), "rate": 14.0},
-    "AED": {"min": 2_000.0, "max": 20_000_000.0, "default": 75_000.0, "steps": (2_000.0, 10_000.0, 50_000.0), "rate": 5.5},
-    "SAR": {"min": 2_000.0, "max": 20_000_000.0, "default": 75_000.0, "steps": (2_000.0, 10_000.0, 50_000.0), "rate": 5.5},
-    "KRW": {"min": 500_000.0, "max": 5_000_000_000.0, "default": 30_000_000.0, "steps": (500_000.0, 2_500_000.0, 10_000_000.0), "rate": 4.5},
+    "USD": {"label": "USD - US Dollars", "min": 500.0, "max": 5_000_000.0, "default": 20_000.0, "steps": (500.0, 2_500.0, 10_000.0), "rate": 9.2},
+    "EUR": {"label": "EUR - Euro", "min": 500.0, "max": 5_000_000.0, "default": 20_000.0, "steps": (500.0, 2_500.0, 10_000.0), "rate": 9.2},
+    "GBP": {"label": "GBP - British Pound", "min": 500.0, "max": 5_000_000.0, "default": 20_000.0, "steps": (500.0, 2_500.0, 10_000.0), "rate": 9.2},
+    "SGD": {"label": "SGD - Singapore Dollar", "min": 500.0, "max": 5_000_000.0, "default": 25_000.0, "steps": (500.0, 2_500.0, 10_000.0), "rate": 9.2},
+    "JPY": {"label": "JPY - Japanese Yen", "min": 50_000.0, "max": 500_000_000.0, "default": 3_000_000.0, "steps": (50_000.0, 250_000.0, 1_000_000.0), "rate": 1.5},
+    "CNY": {"label": "CNY - Chinese Yuan", "min": 5_000.0, "max": 50_000_000.0, "default": 150_000.0, "steps": (5_000.0, 25_000.0, 100_000.0), "rate": 3.5},
+    "RUB": {"label": "RUB - Russian Ruble", "min": 50_000.0, "max": 500_000_000.0, "default": 1_800_000.0, "steps": (50_000.0, 250_000.0, 1_000_000.0), "rate": 14.0},
+    "AED": {"label": "AED - UAE Dirham", "min": 2_000.0, "max": 20_000_000.0, "default": 75_000.0, "steps": (2_000.0, 10_000.0, 50_000.0), "rate": 5.5},
+    "SAR": {"label": "SAR - Saudi Riyal", "min": 2_000.0, "max": 20_000_000.0, "default": 75_000.0, "steps": (2_000.0, 10_000.0, 50_000.0), "rate": 5.5},
+    "KRW": {"label": "KRW - South Korean Won", "min": 500_000.0, "max": 5_000_000_000.0, "default": 30_000_000.0, "steps": (500_000.0, 2_500_000.0, 10_000_000.0), "rate": 4.5},
 }
 
 # Fixed USD-pegged rates for Gulf currencies not directly listed on ECB/Frankfurter
@@ -324,6 +324,7 @@ with st.sidebar:
         "Equipment Currency",
         tuple(CURRENCY_CONFIG.keys()),
         index=0,
+        format_func=lambda code: CURRENCY_CONFIG[code]["label"],
         disabled=bool(quote_text),
     )
 
