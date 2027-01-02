@@ -15,11 +15,12 @@ An end-to-end **Autonomous Financial Planning AI Agent** powered by **Google Gem
 
 ## ✨ Key Features
 
+* **Multimodal Invoice & Quote OCR:** Upload digital PDFs (`pypdf` fast path), scanned image-only PDFs, or mobile invoice photos (`.png`, `.jpg`, `.jpeg`, `.webp`)—extracted automatically via native **Gemini Vision (`gemini-3.5-flash-lite`)**.
 * **Deterministic Financial Math:** Enforces tool-based calculations for currency conversion, down payments, monthly EMI, total interest, and early prepayment savings—preventing LLM arithmetic hallucinations.
-* **Live Exchange Rates:** Fetches real-time foreign exchange rates (`USD`, `EUR`, `GBP`, `JPY`, etc. to `INR`) via the [Frankfurter API](https://frankfurter.dev) (`api.frankfurter.dev`).
-* **Interactive Web GUI (`app.py`):** Configure equipment currency, cost, down payment %, loan tenure, interest rate, extra monthly prepayments, and custom instructions with expandable tool-execution logs.
-* **Multi-Format Exports:** Generate and download executive financial summaries as formatted `.txt` and `.pdf` reports (`fpdf2`).
-* **24/7 Autonomous Cloud Runs (`cloud_agent.py`):** Scheduled GitHub Actions workflows run the agent daily without manual intervention and push executive summaries directly to **Telegram**.
+* **Live Exchange Rates:** Fetches real-time foreign exchange rates (`USD`, `EUR`, `GBP`, `JPY`, `SGD`, etc. to `INR`) via the [Frankfurter API](https://frankfurter.dev) (`api.frankfurter.dev` v2).
+* **Interactive Analytics & Multi-Tenure Comparison (`app.py`):** Compare 12, 24, 36, 48, and 60-month loan terms side-by-side alongside interactive principal-vs.-interest area charts, remaining balance curves, and a full month-by-month amortization schedule.
+* **Multi-Format Exports & Instant Mobile Delivery:** Download `.txt` and `.pdf` reports (`fpdf2`) or send the generated PDF directly to **Telegram** in one click (`📲 Send PDF to Telegram`).
+* **24/7 Autonomous Cloud Runs (`cloud_agent.py`):** Scheduled GitHub Actions workflows run the agent daily without manual intervention, push text + PDF reports directly to **Telegram**, and self-maintain their 60-day schedule automatically.
 
 ---
 
