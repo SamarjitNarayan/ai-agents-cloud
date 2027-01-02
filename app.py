@@ -342,12 +342,15 @@ with st.sidebar:
         max_value=cfg["max"],
         value=cfg["default"],
         step=step_size,
-        format="%,.0f",
+        format="%.0f",
         help=f"Allowed range: {cfg['min']:,.0f} to {cfg['max']:,.0f} {currency}. Each +/- click adjusts by {step_size:,.0f} {currency}.",
         disabled=bool(quote_text),
     )
     if not quote_text:
-        st.caption(f"Range: **{cfg['min']:,.0f}** – **{cfg['max']:,.0f} {currency}** | Step: **±{step_size:,.0f}**")
+        st.caption(
+            f"Entered: **{equip_cost:,.0f} {currency}** | "
+            f"Range: **{cfg['min']:,.0f}** – **{cfg['max']:,.0f}** | Step: **±{step_size:,.0f}**"
+        )
 
     down_payment_pct = st.slider("Down Payment (%)", min_value=0, max_value=50, value=0, step=5)
     tenure_months = st.slider("Loan Tenure (Months)", min_value=6, max_value=84, value=36, step=6)
@@ -368,10 +371,10 @@ with st.sidebar:
         max_value=500_000.0,
         value=0.0,
         step=1_000.0,
-        format="%,.0f",
+        format="%.0f",
         help="Allowed range: 0 to 500,000 INR. Each +/- click adjusts by 1,000 INR.",
     )
-    st.caption("Range: **0** – **500,000 INR** | Step: **±1,000 INR**")
+    st.caption(f"Entered: **{extra_payment:,.0f} INR** | Range: **0** – **500,000** | Step: **±1,000**")
 
     custom_notes = st.text_input("Optional Special Instructions", placeholder="e.g., Compare against a 24-month tenure")
 
