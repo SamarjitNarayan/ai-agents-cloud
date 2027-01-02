@@ -9,7 +9,7 @@ An end-to-end **Autonomous Financial Planning AI Agent** powered by **Google Gem
 
 🌐 **Live Interactive Web App:** [https://ai-agents-cloud-equipment-loan-agent.streamlit.app/](https://ai-agents-cloud-equipment-loan-agent.streamlit.app/)
 
-![Dashboard Preview](dashboard-preview.png)
+![Dashboard Preview](dashboard-preview-v2.png)
 
 ---
 
