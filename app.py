@@ -20,23 +20,49 @@ st.set_page_config(page_title="Equipment Loan AI Agent", page_icon="🤖", layou
 st.title("🤖 Autonomous Equipment Loan AI Agent")
 st.caption("Interactive Financial Planning Agent | Multimodal Invoice OCR + Live FX + Multi-Tenure & Telegram Export")
 
-# Currency-specific defaults, min/max bounds, and selectable +/- step increments
+# Currency-specific defaults, min/max bounds, step increments, and typical financing rates
 CURRENCY_CONFIG = {
-    "USD": {"min": 500.0, "max": 5_000_000.0, "default": 20_000.0, "steps": (500.0, 2_500.0, 10_000.0)},
-    "EUR": {"min": 500.0, "max": 5_000_000.0, "default": 20_000.0, "steps": (500.0, 2_500.0, 10_000.0)},
-    "GBP": {"min": 500.0, "max": 5_000_000.0, "default": 20_000.0, "steps": (500.0, 2_500.0, 10_000.0)},
-    "SGD": {"min": 500.0, "max": 5_000_000.0, "default": 25_000.0, "steps": (500.0, 2_500.0, 10_000.0)},
-    "JPY": {"min": 50_000.0, "max": 500_000_000.0, "default": 3_000_000.0, "steps": (50_000.0, 250_000.0, 1_000_000.0)},
+    "USD": {"min": 500.0, "max": 5_000_000.0, "default": 20_000.0, "steps": (500.0, 2_500.0, 10_000.0), "rate": 9.2},
+    "EUR": {"min": 500.0, "max": 5_000_000.0, "default": 20_000.0, "steps": (500.0, 2_500.0, 10_000.0), "rate": 9.2},
+    "GBP": {"min": 500.0, "max": 5_000_000.0, "default": 20_000.0, "steps": (500.0, 2_500.0, 10_000.0), "rate": 9.2},
+    "SGD": {"min": 500.0, "max": 5_000_000.0, "default": 25_000.0, "steps": (500.0, 2_500.0, 10_000.0), "rate": 9.2},
+    "JPY": {"min": 50_000.0, "max": 500_000_000.0, "default": 3_000_000.0, "steps": (50_000.0, 250_000.0, 1_000_000.0), "rate": 1.5},
+    "CNY": {"min": 5_000.0, "max": 50_000_000.0, "default": 150_000.0, "steps": (5_000.0, 25_000.0, 100_000.0), "rate": 3.5},
+    "RUB": {"min": 50_000.0, "max": 500_000_000.0, "default": 1_800_000.0, "steps": (50_000.0, 250_000.0, 1_000_000.0), "rate": 14.0},
+    "AED": {"min": 2_000.0, "max": 20_000_000.0, "default": 75_000.0, "steps": (2_000.0, 10_000.0, 50_000.0), "rate": 5.5},
+    "SAR": {"min": 2_000.0, "max": 20_000_000.0, "default": 75_000.0, "steps": (2_000.0, 10_000.0, 50_000.0), "rate": 5.5},
+    "KRW": {"min": 500_000.0, "max": 5_000_000_000.0, "default": 30_000_000.0, "steps": (500_000.0, 2_500_000.0, 10_000_000.0), "rate": 4.5},
 }
 
+# Fixed USD-pegged rates for Gulf currencies not directly listed on ECB/Frankfurter
+USD_PEGGED_RATES = {
+    "aed": 3.6725,  # 1 USD = 3.6725 AED
+    "sar": 3.7500,  # 1 USD = 3.7500 SAR
+}
 
 # --- 1. Thread-Safe AI Tools ---
 @tool
 def convert_currency_to_inr(amount: float, source_currency: str) -> str:
-    """Fetch live exchange rate for a source currency (USD, EUR, GBP, JPY, SGD) and convert amount into exact INR."""
+    """Fetch live exchange rate for a source currency (USD, EUR, GBP, JPY, SGD, CNY, RUB, AED, SAR, KRW) and convert amount into exact INR."""
     curr = source_currency.strip().lower()
     if curr == "inr":
         return f"Exchange Rate: 1 INR = 1.00 INR | Converted Amount: ₹{amount:,.2f} INR"
+
+    # Handle USD-pegged Middle East currencies (AED, SAR) via live USD/INR rate
+    if curr in USD_PEGGED_RATES:
+        peg = USD_PEGGED_RATES[curr]
+        url = "https://api." + "frankfurter.dev/v2/rate/usd/inr"
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=10) as response:
+            data = json.loads(response.read().decode())
+            usd_inr = float(data["rate"])
+            rate = usd_inr / peg
+            inr_amount = amount * rate
+            return (
+                f"Exchange Rate: 1 {curr.upper()} = {rate:.4f} INR (via USD peg {peg}) | "
+                f"Converted Amount: ₹{inr_amount:,.2f} INR"
+            )
+
     url = "https://api." + f"frankfurter.dev/v2/rate/{curr}/inr"
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     with urllib.request.urlopen(req, timeout=10) as response:
@@ -45,12 +71,14 @@ def convert_currency_to_inr(amount: float, source_currency: str) -> str:
         inr_amount = amount * rate
         return f"Exchange Rate: 1 {curr.upper()} = {rate} INR | Converted Amount: ₹{inr_amount:,.2f} INR"
 
-
 @tool
 def calculate_loan_plan(principal: float, annual_rate: float, months: int, extra_monthly_payment: float = 0.0) -> str:
     """Calculate standard monthly EMI, total interest, and interest saved if paying extra each month."""
     r = (annual_rate / 12) / 100
-    emi = principal * r * ((1 + r) ** months) / (((1 + r) ** months) - 1)
+    if r == 0:
+        emi = principal / months
+    else:
+        emi = principal * r * ((1 + r) ** months) / (((1 + r) ** months) - 1)
     total_payable = emi * months
     total_interest = total_payable - principal
 
@@ -84,7 +112,6 @@ def calculate_loan_plan(principal: float, annual_rate: float, months: int, extra
         f"(saves {months_saved} months & ₹{interest_saved:,.2f} in interest)"
     )
 
-
 @tool
 def save_report_to_file(filename: str, content: str) -> str:
     """Save a clean plain-text report to a file in the current project folder."""
@@ -92,7 +119,6 @@ def save_report_to_file(filename: str, content: str) -> str:
     with open(safe_name, "w", encoding="utf-8") as f:
         f.write(content)
     return f"Report saved to {safe_name}"
-
 
 # --- 2. Multimodal OCR, Comparison Table, Chart & Telegram Helpers ---
 def extract_invoice_content(uploaded_file) -> tuple:
@@ -118,7 +144,8 @@ def extract_invoice_content(uploaded_file) -> tuple:
     vision_llm = ChatGoogleGenerativeAI(model="gemini-3.5-flash-lite", temperature=0)
     ocr_prompt = (
         "Transcribe all key details from this vendor quote or invoice document accurately. "
-        "Explicitly list: Vendor Name, Buyer Name, Quote/Invoice Number, Date, Currency (3-letter ISO code like USD, EUR, GBP, JPY, INR), "
+        "Explicitly list: Vendor Name, Buyer Name, Quote/Invoice Number, Date, "
+        "Currency (3-letter ISO code like USD, EUR, GBP, JPY, SGD, CNY, RUB, AED, SAR, KRW, INR), "
         "all Equipment Line Items with quantities and prices, and the Final Total Quoted Amount."
     )
     msg = HumanMessage(
@@ -131,10 +158,12 @@ def extract_invoice_content(uploaded_file) -> tuple:
     ocr_text = response.text if hasattr(response, "text") else str(response.content)
     return ocr_text.strip()[:12000], "Gemini Vision OCR"
 
-
 def simulate_tenure(principal: float, annual_rate: float, months: int, extra_payment: float = 0.0) -> dict:
     r = (annual_rate / 12) / 100
-    emi = principal * r * ((1 + r) ** months) / (((1 + r) ** months) - 1)
+    if r == 0:
+        emi = principal / months
+    else:
+        emi = principal * r * ((1 + r) ** months) / (((1 + r) ** months) - 1)
     balance = principal
     actual_months = 0
     total_paid = 0.0
@@ -154,7 +183,6 @@ def simulate_tenure(principal: float, annual_rate: float, months: int, extra_pay
         "total_interest": max(0.0, total_paid - principal),
         "total_payable": total_paid,
     }
-
 
 def build_comparison_df(principal: float, annual_rate: float, selected_months: int, extra_payment: float = 0.0) -> pd.DataFrame:
     tenures = sorted(set((12, 24, 36, 48, 60, selected_months)))
@@ -179,10 +207,12 @@ def build_comparison_df(principal: float, annual_rate: float, selected_months: i
         })
     return pd.DataFrame(rows)
 
-
 def build_amortization_df(principal: float, annual_rate: float, months: int, extra_payment: float = 0.0) -> pd.DataFrame:
     r = (annual_rate / 12) / 100
-    emi = principal * r * ((1 + r) ** months) / (((1 + r) ** months) - 1)
+    if r == 0:
+        emi = principal / months
+    else:
+        emi = principal * r * ((1 + r) ** months) / (((1 + r) ** months) - 1)
     balance = principal
     rows = []
     for m in range(1, months + 1):
@@ -198,7 +228,6 @@ def build_amortization_df(principal: float, annual_rate: float, months: int, ext
             "Remaining Balance (INR)": round(balance, 2),
         })
     return pd.DataFrame(rows)
-
 
 def create_pdf_bytes(report_text: str) -> bytes:
     """Renders clean, Markdown-stripped PDF bytes safe for Latin-1 core fonts."""
@@ -226,7 +255,6 @@ def create_pdf_bytes(report_text: str) -> bytes:
         else:
             pdf.multi_cell(0, 6, line)
     return bytes(pdf.output())
-
 
 def send_pdf_to_telegram(pdf_bytes: bytes, caption: str) -> tuple:
     token = (os.getenv("TELEGRAM_BOT_TOKEN") or st.secrets.get("TELEGRAM_BOT_TOKEN", "")).strip()
@@ -261,7 +289,6 @@ def send_pdf_to_telegram(pdf_bytes: bytes, caption: str) -> tuple:
             return False, f"Telegram API error: {res}"
     except Exception as e:
         return False, f"Failed to send PDF: {e}"
-
 
 # --- 3. Interactive Sidebar Controls ---
 with st.sidebar:
@@ -323,7 +350,16 @@ with st.sidebar:
 
     down_payment_pct = st.slider("Down Payment (%)", min_value=0, max_value=50, value=0, step=5)
     tenure_months = st.slider("Loan Tenure (Months)", min_value=6, max_value=84, value=36, step=6)
-    interest_rate = st.slider("Annual Interest Rate (%)", min_value=5.0, max_value=18.0, value=9.2, step=0.1)
+
+    interest_rate = st.slider(
+        "Annual Interest Rate (%)",
+        min_value=0.1,
+        max_value=25.0,
+        value=cfg["rate"],
+        step=0.1,
+        help="Supports ultra-low Japanese financing (0.1%–2.0%) up to higher-yield currencies.",
+    )
+    st.caption(f"Range: **0.1%** – **25.0%** | Suggested default for {currency}: **{cfg['rate']}%**")
 
     extra_payment = st.number_input(
         "Optional Extra Monthly Payment (INR)",
