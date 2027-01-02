@@ -61,10 +61,11 @@ def _build_pdf_file(report_text: str, pdf_filename: str = "equipment_loan_plan.p
 
     pdf.set_font("Helvetica", size=11)
     for line in clean_text.splitlines():
+        pdf.set_x(pdf.l_margin)
         if line.strip() == "":
             pdf.ln(3)
         else:
-            pdf.multi_cell(0, 6, line)
+            pdf.multi_cell(pdf.epw, 6, line, new_x="LMARGIN", new_y="NEXT")
 
     pdf.output(pdf_filename)
     return pdf_filename
