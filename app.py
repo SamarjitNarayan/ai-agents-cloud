@@ -342,7 +342,7 @@ with st.sidebar:
         max_value=cfg["max"],
         value=cfg["default"],
         step=step_size,
-        format="%.0f",
+        format="%,.0f",
         help=f"Allowed range: {cfg['min']:,.0f} to {cfg['max']:,.0f} {currency}. Each +/- click adjusts by {step_size:,.0f} {currency}.",
         disabled=bool(quote_text),
     )
@@ -368,7 +368,7 @@ with st.sidebar:
         max_value=500_000.0,
         value=0.0,
         step=1_000.0,
-        format="%.0f",
+        format="%,.0f",
         help="Allowed range: 0 to 500,000 INR. Each +/- click adjusts by 1,000 INR.",
     )
     st.caption("Range: **0** – **500,000 INR** | Step: **±1,000 INR**")
