@@ -1,6 +1,7 @@
 ﻿import os
 import re
 import uuid
+import base64
 import urllib.request
 import json
 import pandas as pd
@@ -9,6 +10,7 @@ from fpdf import FPDF
 from pypdf import PdfReader
 from dotenv import load_dotenv
 from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_core.messages import HumanMessage
 from langchain_core.tools import tool
 from langchain.agents import create_agent
 
@@ -16,7 +18,7 @@ load_dotenv()
 
 st.set_page_config(page_title="Equipment Loan AI Agent", page_icon="🤖", layout="wide")
 st.title("🤖 Autonomous Equipment Loan AI Agent")
-st.caption("Interactive Financial Planning Agent | PDF Quote Upload + Live FX + Multi-Tenure & Telegram Export")
+st.caption("Interactive Financial Planning Agent | Multimodal Invoice OCR + Live FX + Multi-Tenure & Telegram Export")
 
 # --- 1. Thread-Safe AI Tools ---
 @tool
@@ -51,7 +53,7 @@ def calculate_loan_plan(principal: float, annual_rate: float, months: int, extra
     balance = principal
     actual_months = 0
     actual_interest = 0.0
-    while balance > 0 and actual_months < months * 2:
+    while balance > 0.01 and actual_months < months * 2:
         interest_for_month = balance * r
         principal_paid = (emi + extra_monthly_payment) - interest_for_month
         if principal_paid >= balance:
@@ -78,15 +80,42 @@ def save_report_to_file(filename: str, content: str) -> str:
         f.write(content)
     return f"Report saved to {filename}"
 
-# --- 2. PDF, Comparison Table, Chart & Telegram Helpers ---
-def extract_pdf_text(uploaded_file) -> str:
-    reader = PdfReader(uploaded_file)
-    pages = list()
-    for i, page in enumerate(reader.pages, start=1):
-        txt = page.extract_text() or ""
-        if txt.strip():
-            pages.append(f"--- Page {i} ---\n{txt.strip()}")
-    return "\n\n".join(pages)[:12000]
+# --- 2. Multimodal OCR, Comparison Table, Chart & Telegram Helpers ---
+def extract_invoice_content(uploaded_file) -> tuple:
+    """Extracts text via pypdf for digital PDFs, or falls back to Gemini Vision OCR for scanned PDFs/images."""
+    file_bytes = uploaded_file.getvalue()
+    mime_type = uploaded_file.type or "application/pdf"
+
+    # Fast path: digital PDF with selectable text
+    if mime_type == "application/pdf":
+        uploaded_file.seek(0)
+        reader = PdfReader(uploaded_file)
+        pages = list()
+        for i, page in enumerate(reader.pages, start=1):
+            txt = page.extract_text() or ""
+            if txt.strip():
+                pages.append(f"--- Page {i} ---\n{txt.strip()}")
+        extracted = "\n\n".join(pages).strip()
+        if len(extracted) >= 30:
+            return extracted[:12000], "Digital PDF Text"
+
+    # Multimodal Vision OCR fallback for scanned PDFs or invoice photos
+    b64_data = base64.b64encode(file_bytes).decode("utf-8")
+    vision_llm = ChatGoogleGenerativeAI(model="gemini-3.5-flash-lite", temperature=0)
+    ocr_prompt = (
+        "Transcribe all key details from this vendor quote or invoice document accurately. "
+        "Explicitly list: Vendor Name, Buyer Name, Quote/Invoice Number, Date, Currency (3-letter ISO code like USD, EUR, GBP, INR), "
+        "all Equipment Line Items with quantities and prices, and the Final Total Quoted Amount."
+    )
+    msg = HumanMessage(
+        content=(
+            {"type": "text", "text": ocr_prompt},
+            {"type": "media", "mime_type": mime_type, "data": b64_data},
+        )
+    )
+    response = vision_llm.invoke([msg])
+    ocr_text = response.text if hasattr(response, "text") else str(response.content)
+    return ocr_text.strip()[:12000], "Gemini Vision OCR"
 
 def simulate_tenure(principal: float, annual_rate: float, months: int, extra_payment: float = 0.0) -> dict:
     r = (annual_rate / 12) / 100
@@ -136,7 +165,7 @@ def build_amortization_df(principal: float, annual_rate: float, months: int, ext
     balance = principal
     rows = list()
     for m in range(1, months + 1):
-        if balance <= 0:
+        if balance <= 0.01:
             break
         interest = balance * r
         principal_paid = min(balance, (emi - interest) + extra_payment)
@@ -192,17 +221,31 @@ def send_pdf_to_telegram(pdf_bytes: bytes, caption: str) -> tuple:
 
 # --- 3. Interactive Sidebar Controls ---
 with st.sidebar:
-    st.header("📄 Vendor Quote PDF (Optional)")
-    uploaded_pdf = st.file_uploader("Upload Vendor Quote / Invoice", type=("pdf",))
+    st.header("📄 Vendor Quote / Invoice (Optional)")
+    uploaded_doc = st.file_uploader(
+        "Upload PDF, Scanned Invoice, or Photo",
+        type=("pdf", "png", "jpg", "jpeg", "webp"),
+        help="Supports digital PDFs, scanned PDFs, and mobile invoice photos via Gemini Vision OCR.",
+    )
     quote_text = ""
-    if uploaded_pdf is not None:
-        quote_text = extract_pdf_text(uploaded_pdf)
+    if uploaded_doc is not None:
+        file_sig = f"{uploaded_doc.name}_{uploaded_doc.size}"
+        if st.session_state.get("cached_doc_sig") != file_sig:
+            with st.spinner("Reading document (running Gemini Vision OCR if scanned/photo)..."):
+                try:
+                    extracted, mode = extract_invoice_content(uploaded_doc)
+                    st.session_state["cached_doc_sig"] = file_sig
+                    st.session_state["cached_doc_text"] = extracted
+                    st.session_state["cached_doc_mode"] = mode
+                except Exception as e:
+                    st.error(f"Document OCR failed: {e}")
+
+        quote_text = st.session_state.get("cached_doc_text", "")
+        extract_mode = st.session_state.get("cached_doc_mode", "")
         if quote_text:
-            st.success(f"Loaded `{uploaded_pdf.name}` ({len(quote_text):,} chars)")
-            with st.expander("Preview Extracted PDF Text"):
+            st.success(f"Loaded `{uploaded_doc.name}` via **{extract_mode}**")
+            with st.expander("Preview Extracted Invoice Text"):
                 st.text(quote_text[:1200] + ("..." if len(quote_text) > 1200 else ""))
-        else:
-            st.warning("No selectable text found in PDF.")
 
     st.divider()
     st.header("⚙️ Loan & Currency Controls")
@@ -216,14 +259,14 @@ with st.sidebar:
 
 # --- 4. Main Workspace ---
 col1, col2, col3 = st.columns(3)
-col1.metric("Purchase Price", f"📄 {uploaded_pdf.name[:22]}" if quote_text else f"{equip_cost:,.0f} {currency}")
+col1.metric("Purchase Price", f"📄 {uploaded_doc.name[:22]}" if quote_text else f"{equip_cost:,.0f} {currency}")
 col2.metric("Down Payment", f"{down_payment_pct}%")
 col3.metric("Loan Terms", f"{tenure_months} mos @ {interest_rate}%")
 
 if st.button("🚀 Run AI Agent", type="primary", use_container_width=True):
     if quote_text:
         prompt = (
-            f"Read this uploaded vendor quote PDF text to extract the vendor name, equipment item, currency, and total price:\n"
+            f"Read this extracted vendor quote/invoice text to identify the vendor name, equipment item, currency, and total price:\n"
             f"--- QUOTE START ---\n{quote_text}\n--- QUOTE END ---\n"
             f"1) Apply a {down_payment_pct}% down payment to that quoted equipment price to find the financed amount in the quote's currency, then convert that financed amount into INR using `convert_currency_to_inr`.\n"
             f"2) Calculate the monthly EMI for that exact INR principal over {tenure_months} months at {interest_rate}% annual interest"
